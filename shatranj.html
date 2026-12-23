@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Shatranj</title>
+<meta name="claude:search" content="Playable shatranj, the medieval ancestor of chess. Play a bot at three strengths or a friend on one screen, with the old elephant, counselor and bare king rules. Lapis and sand board.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef0f4;--ink:#17254a;--sand:#dcc391;--line:#7a5a2b;--accent:#0f7c7c;--hl:#f3a712;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101a36;--ink:#eee3c8;--accent:#4cc0b8}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101a36;--ink:#eee3c8;--accent:#4cc0b8}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Amiri,Georgia,serif}
+main{max-width:500px;margin:auto;padding:12px;text-align:center}
+h1{margin:0;font-size:2rem}
+select,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--accent);border-radius:4px;padding:4px 8px;margin:3px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);border:5px double var(--line);background:var(--sand);container-type:inline-size;margin:8px 0}
+#board button{aspect-ratio:1;margin:0;padding:0;border:0;border-radius:0;outline-offset:-3px;box-shadow:inset 0 0 0 .5px var(--line);background:var(--sand);font:9cqw/1 "Segoe UI Symbol","Noto Sans Symbols2",serif;position:relative;min-width:0}
+#board .w{color:#fffaf0;text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000}
+#board .b{color:#17100a}
+#board .last{background:#c9a864}
+#board .sel{background:var(--hl)}
+#board .to::after{content:"";position:absolute;inset:38%;border-radius:50%;background:#0f7c7c}
+#board .to.w,#board .to.b{box-shadow:inset 0 0 0 4px #0f7c7c}
+#board .to.w::after,#board .to.b::after{display:none}
+small{position:absolute;bottom:1px;left:0;right:0;font:2.3cqw/1 Amiri,serif;color:#3b2a10;text-shadow:none}
+#status{font-weight:700;min-height:1.5em}
+ul{text-align:left;padding-left:20px}
+</style></head><body><main>
+<h1>Shatranj</h1>
+<select id="mode" aria-label="Mode"><option value="1">Novice bot</option><option value="2" selected>Skilled bot</option><option value="3">Master bot</option><option value="0">Two players</option></select>
+<select id="side" aria-label="Your color"><option value="w">Play white</option><option value="b">Play black</option></select>
+<div id="board"></div>
+<div id="status" aria-live="polite"></div>
+<button id="new">New game</button><button id="undo">Undo</button>
+<ul>
+<li><b>Shah</b> (king): one step any way. No castling.</li>
+<li><b>Firzan</b> (counselor): one step diagonally.</li>
+<li><b>Alfil</b> (elephant): leaps exactly two squares diagonally, over anything.</li>
+<li><b>Rukh</b> and <b>faras</b> (horse): move like rook and knight.</li>
+<li><b>Baidaq</b> (pawn): one step only, captures diagonally, becomes a firzan on the last rank.</li>
+<li>Win by checkmate, stalemate, or baring the enemy shah (taking all his men). It’s a draw if he can bare yours right back.</li>
+</ul>
+</main><script>
+const $=id=>document.getElementById(id);
+const G={K:'♚',F:'♛',A:'♝',N:'♞',R:'♜',P:'♟'},NAME={K:'shah',F:'firzan',A:'alfil',N:'faras',R:'rukh',P:'baidaq'};
+const VAL={K:0,F:180,A:150,N:400,R:650,P:100};
+const DIAG=[[1,1],[1,-1],[-1,1],[-1,-1]],ORTH=[[1,0],[-1,0],[0,1],[0,-1]];
+const STEPS={K:DIAG.concat(ORTH),F:DIAG,A:DIAG.map(d=>[d[0]*2,d[1]*2]),N:[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]};
+const other=c=>c==='w'?'b':'w';
+const on=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
+function pseudo(b,col){
+ const out=[];
+ for(let i=0;i<64;i++){
+  const p=b[i];if(!p||p[0]!==col)continue;
+  const r=i>>3,c=i&7,t=p[1];
+  const add=(y,x)=>out.push([i,y*8+x]);
+  if(t==='P'){
+   const y=r+(col==='w'?-1:1);if(!on(y,c))continue;
+   if(!b[y*8+c])add(y,c);
+   for(const x of[c-1,c+1])if(on(y,x)&&b[y*8+x]&&b[y*8+x][0]!==col)add(y,x);
+  }else if(t==='R'){
+   for(const[dy,dx]of ORTH)for(let y=r+dy,x=c+dx;on(y,x);y+=dy,x+=dx){
+    const q=b[y*8+x];if(!q||q[0]!==col)add(y,x);if(q)break;
+   }
+  }else for(const[dy,dx]of STEPS[t]){
+   const y=r+dy,x=c+dx;if(on(y,x)&&(!b[y*8+x]||b[y*8+x][0]!==col))add(y,x);
+  }
+ }
+ return out;
+}
+function make(b,[f,t]){
+ const n=b.slice();n[t]=n[f];n[f]=null;
+ if(n[t][1]==='P'&&(t<8||t>55))n[t]=n[t][0]+'F';
+ return n;
+}
+const inCheck=(b,col)=>{const k=b.indexOf(col+'K');return pseudo(b,other(col)).some(m=>m[1]===k)};
+const legal=(b,col)=>pseudo(b,col).filter(m=>!inCheck(make(b,m),col));
+const men=(b,col)=>b.filter(p=>p&&p[0]===col).length;
+// Result of bare king after "mover" has just moved: mover, 'draw' or null
+function bare(b,mover){
+ const o=other(mover);
+ if(men(b,o)>1){return null}
+ const m=men(b,mover);
+ if(m===1)return'draw';
+ if(m===2&&legal(b,o).some(x=>b[x[1]]))return'draw';
+ return mover;
+}
+function score(b,col){
+ let s=0;
+ for(let i=0;i<64;i++){const p=b[i];if(!p)continue;
+  const r=i>>3,c=i&7,t=p[1];
+  let v=VAL[t];
+  if(t==='P')v+=(p[0]==='w'?6-r:r-1)*8;
+  else if(t!=='K'&&t!=='R')v+=(7-Math.abs(r-3.5)-Math.abs(c-3.5))*5;
+  s+=p[0]===col?v:-v;
+ }
+ return s;
+}
+let deadline=0;
+const order=(b,ms)=>ms.sort((x,y)=>(b[y[1]]?VAL[b[y[1]][1]]+50:0)-(b[x[1]]?VAL[b[x[1]][1]]+50:0));
+function search(b,col,d,a,z,ply){
+ if(Date.now()>deadline)throw 'time';
+ let ms;
+ if(d<=0){
+  const s=score(b,col);
+  if(s>=z||d<-4)return s;
+  a=Math.max(a,s);
+  ms=legal(b,col);
+  if(!ms.length)return-30000+ply;
+  ms=ms.filter(m=>b[m[1]]);
+ }else{ms=legal(b,col);if(!ms.length)return-30000+ply}
+ for(const m of order(b,ms)){
+  const n=make(b,m),res=b[m[1]]?bare(n,col):null;
+  const v=res?(res==='draw'?0:29000-ply):-search(n,other(col),d-1,-z,-a,ply+1);
+  if(v>=z)return v;
+  a=Math.max(a,v);
+ }
+ return a;
+}
+function best(level){
+ const b=S.b,col=S.turn,ms=order(b,legal(b,col));
+ let pick=ms[0];
+ deadline=Date.now()+[0,500,900,2500][level];
+ try{
+  for(let d=1;d<=[0,1,3,8][level];d++){
+   let top=-1e9,cur=pick;
+   for(const m of ms){
+    const n=make(b,m),res=bare(n,col),after=n.join();
+    let v=res?(res==='draw'?0:29500):-search(n,other(col),d-1,-1e9,level===1?1e9:-top+8,1);
+    if(S.seen[after+other(col)])v-=40;
+    v+=Math.random()*(level===1?220:6);
+    if(v>top){top=v;cur=m}
+   }
+   pick=cur;
+   ms.sort((x,y)=>(y===cur)-(x===cur));
+  }
+ }catch(e){if(e!=='time')throw e}
+ return pick;
+}
+let S,hist,sel=null,timer;
+function start(){
+ clearTimeout(timer);
+ const back=['R','N','A','F','K','A','N','R'];
+ const b=Array(64).fill(null);
+ back.forEach((t,c)=>{b[c]='b'+t;b[8+c]='bP';b[48+c]='wP';b[56+c]='w'+t});
+ S={b,turn:'w',last:null,over:'',quiet:0,seen:{}};hist=[];sel=null;
+ draw();bot();
+}
+const isBot=()=>+$('mode').value>0&&S.turn!==$('side').value;
+const cap=c=>c==='w'?'White':'Black';
+function play(m){
+ hist.push(S);
+ const mover=S.turn,b=make(S.b,m),o=other(mover);
+ const quiet=S.b[m[1]]||S.b[m[0]][1]==='P'?0:S.quiet+1;
+ const key=b.join()+o,seen={...S.seen,[key]:(S.seen[key]||0)+1};
+ let over='';
+ const res=bare(b,mover);
+ if(res)over=res==='draw'?'Draw: both shahs are bared.':cap(mover)+' wins by baring the shah.';
+ else if(!legal(b,o).length)over=cap(mover)+' wins by '+(inCheck(b,o)?'checkmate.':'stalemate.');
+ else if(seen[key]>=3)over='Draw by repetition.';
+ else if(quiet>=140)over='Draw: 70 moves without progress.';
+ S={b,turn:o,last:m,over,quiet,seen};sel=null;
+ draw();bot();
+}
+function bot(){
+ clearTimeout(timer);
+ if(!S.over&&isBot())timer=setTimeout(()=>play(best(+$('mode').value)),350);
+}
+function save(){
+ try{localStorage.setItem('shatranj',JSON.stringify({S,hist:hist.slice(-20),mode:$('mode').value,side:$('side').value}))}catch(e){}
+}
+function load(){
+ try{
+  const d=JSON.parse(localStorage.getItem('shatranj'));
+  if(d&&d.S&&d.S.b.length===64){
+   S=d.S;hist=d.hist;$('mode').value=d.mode;$('side').value=d.side;
+   draw();bot();return;
+  }
+ }catch(e){}
+ start();
+}
+function draw(){
+ save();
+ const el=$('board');el.textContent='';
+ const flip=$('side').value==='b';
+ const targets=sel===null?[]:legal(S.b,S.turn).filter(m=>m[0]===sel).map(m=>m[1]);
+ for(let k=0;k<64;k++){
+  const i=flip?63-k:k,p=S.b[i],q=document.createElement('button');
+  if(p){q.className=p[0];q.innerHTML=G[p[1]]+'\uFE0E'+('FA'.includes(p[1])?'<small>'+NAME[p[1]]+'</small>':'')}
+  if(S.last&&S.last.includes(i))q.classList.add('last');
+  if(i===sel)q.classList.add('sel');
+  if(targets.includes(i))q.classList.add('to');
+  q.setAttribute('aria-label','abcdefgh'[i&7]+(8-(i>>3))+(p?' '+cap(p[0])+' '+NAME[p[1]]:''));
+  q.onclick=()=>{
+   if(S.over||isBot())return;
+   if(targets.includes(i))return play([sel,i]);
+   sel=p&&p[0]===S.turn?i:null;draw();
+  };
+  el.appendChild(q);
+ }
+ $('status').textContent=S.over||(isBot()?'The bot is thinking…':cap(S.turn)+' to move'+(inCheck(S.b,S.turn)?', in check':''));
+}
+$('new').onclick=start;
+$('side').onchange=start;
+$('mode').onchange=()=>{draw();bot()};
+$('undo').onclick=()=>{
+ if(!hist.length)return;
+ clearTimeout(timer);
+ do{S=hist.pop()}while(hist.length&&isBot());
+ sel=null;draw();bot();
+};
+load();
+</script></body></html>
